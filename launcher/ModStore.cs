@@ -1,8 +1,8 @@
-using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Wwe2kMods;
 
 namespace Wwe2k16Launcher;
 
@@ -325,6 +325,7 @@ public sealed class ModStore
     // If no mods are active, returns original folders directly with zero staging.
     public (string GameFolder, string? UpdateFolder) PrepareLaunch(string baseGameFolder, string? titleUpdateFolder)
     {
+        Warnings.Clear();
         string stagedDir = _paths.StagedGameFolder;
         string stagedUpdateDir = _paths.StagedUpdateFolder;
         var activeMods = List().Where(m => m.Enabled).ToList();
@@ -365,7 +366,7 @@ public sealed class ModStore
         }
 
         // 3. Auto-update archive catalogs (plist360.arc & plist360_4x3.arc) for any modified PAC files
-        PatchArcCatalogs(baseGameFolder, stagedDir, stagedModFiles);
+        PatchArcCatalogs(baseGameFolder, stagedDir, stagedModFiles, UpdateLists(titleUpdateFolder));
 
         // 4. If Title Update is also active, stage the Title Update files + mods + patched catalogs
         string? resultUpdateFolder = null;
@@ -392,7 +393,7 @@ public sealed class ModStore
                 }
             }
 
-            PatchArcCatalogs(titleUpdateFolder, stagedUpdateDir, stagedTuModFiles, fallbackDefFolder: stagedDir);
+            PatchArcCatalogs(titleUpdateFolder, stagedUpdateDir, stagedTuModFiles);
             resultUpdateFolder = stagedUpdateDir;
         }
 
@@ -405,6 +406,7 @@ public sealed class ModStore
     // Returns an empty overlay folder when no mods are enabled.
     public (string OverlayFolder, string? UpdateFolder) PrepareImageLaunch(string imagePath, string? titleUpdateFolder)
     {
+        Warnings.Clear();
         string stagedDir = _paths.StagedGameFolder;
         CleanDirectory(stagedDir);
         CleanDirectory(_paths.StagedUpdateFolder);
@@ -429,7 +431,7 @@ public sealed class ModStore
         {
             File.Copy(Path.Combine(imageBase, "plist360.def"), Path.Combine(stagedDir, "plist360.def"), overwrite: true);
         }
-        PatchArcCatalogs(imageBase, stagedDir, stagedModFiles);
+        PatchArcCatalogs(imageBase, stagedDir, stagedModFiles, UpdateLists(titleUpdateFolder));
         CleanDirectory(imageBase);
 
         string? resultUpdateFolder = titleUpdateFolder;
@@ -440,7 +442,7 @@ public sealed class ModStore
             StageFilesFromDirectory(titleUpdateFolder, stagedUpdateDir, preserveDirectHierarchy: true);
             var stagedTuModFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             StageMods(activeMods, stagedUpdateDir, stagedTuModFiles);
-            PatchArcCatalogs(titleUpdateFolder, stagedUpdateDir, stagedTuModFiles, fallbackDefFolder: stagedDir);
+            PatchArcCatalogs(titleUpdateFolder, stagedUpdateDir, stagedTuModFiles);
             resultUpdateFolder = stagedUpdateDir;
         }
         return (stagedDir, resultUpdateFolder);
@@ -520,188 +522,49 @@ public sealed class ModStore
         }
     }
 
-    private sealed record PacSubfileEntry(string Name, uint Offset, uint Size, ushort BaseSector = 8);
+    // What went wrong with the enabled mods at the last launch (English; the page translates it).
+    public List<string> Warnings { get; } = new();
 
-    // Automatically inspects modified PAC containers and synchronizes their entry sector offsets and sizes
-    // into plist360.arc & plist360_4x3.arc. Yuke's engine relies on plist360.arc for character and arena memory
-    // allocations and streaming sector offsets; without updating the catalog, modded PACs will corrupt memory
-    // and crash (EXCEPTION_ACCESS_VIOLATION).
-    private static void PatchArcCatalogs(string baseGameFolder, string stagedDir, HashSet<string> stagedModFiles, string? fallbackDefFolder = null)
+    // Writes the new places and sizes of the mods' .pac files in plist360.arc and plist360_4x3.arc (PacCatalog.cs): the
+    // game reads them there, not in the .pac. Without it, a changed .pac crashes the game.
+    private void PatchArcCatalogs(string baseGameFolder, string stagedDir, HashSet<string> stagedModFiles, Func<string, bool>? handledElsewhere = null)
     {
-        string defPath = Path.Combine(stagedDir, "plist360.def");
-        if (!File.Exists(defPath))
-            defPath = Path.Combine(baseGameFolder, "plist360.def");
-        if (!File.Exists(defPath) && fallbackDefFolder != null)
-            defPath = Path.Combine(fallbackDefFolder, "plist360.def");
-        if (!File.Exists(defPath))
-            return;
+        foreach (string rel in stagedModFiles.Where(f => f.EndsWith(".pac", StringComparison.OrdinalIgnoreCase)))
+            NormalizePacMagic(Path.Combine(stagedDir, rel));
 
-        List<string> defLines;
-        try
+        foreach (var problem in PacCatalog.PatchFolder(baseGameFolder, stagedDir, stagedModFiles, handledElsewhere))
         {
-            defLines = File.ReadAllLines(defPath)
-                .Select(l => l.Trim())
-                .Where(l => !string.IsNullOrEmpty(l) && !l.StartsWith(';'))
-                .ToList();
-        }
-        catch (IOException)
-        {
-            return;
-        }
-
-        var pacUpdates = new Dictionary<int, List<PacSubfileEntry>>();
-
-        foreach (var modRel in stagedModFiles)
-        {
-            if (!modRel.EndsWith(".pac", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            string normRel = modRel.Replace('/', '\\');
-            int defIndex = defLines.FindIndex(l => l.Equals(normRel, StringComparison.OrdinalIgnoreCase));
-            if (defIndex < 0)
-                continue;
-
-            string fullPacPath = Path.Combine(stagedDir, modRel);
-            if (!File.Exists(fullPacPath))
-                continue;
-
-            var subfiles = ReadPacDirectoryTable(fullPacPath);
-            if (subfiles.Count > 0)
+            string text = problem.Issue switch
             {
-                pacUpdates[defIndex] = subfiles;
-            }
-        }
-
-        if (pacUpdates.Count == 0)
-            return;
-
-        string[] arcNames = ["plist360.arc", "plist360_4x3.arc"];
-        foreach (var arcName in arcNames)
-        {
-            string stagedArc = Path.Combine(stagedDir, arcName);
-            string baseArc = Path.Combine(baseGameFolder, arcName);
-
-            try
-            {
-                // Ensure stagedArc is a physical independent file (break any NTFS hard link to the base disc)
-                if (File.Exists(stagedArc))
-                {
-                    byte[] currentBytes = File.ReadAllBytes(stagedArc);
-                    File.Delete(stagedArc);
-                    File.WriteAllBytes(stagedArc, currentBytes);
-                }
-                else if (File.Exists(baseArc))
-                {
-                    File.Copy(baseArc, stagedArc, overwrite: true);
-                }
-                else
-                {
-                    continue;
-                }
-
-                byte[] arcBytes = File.ReadAllBytes(stagedArc);
-                bool modified = false;
-
-                foreach (var (defIndex, subfiles) in pacUpdates)
-                {
-                    if (ApplyArcEntryUpdate(arcBytes, defIndex, subfiles))
-                    {
-                        modified = true;
-                    }
-                }
-
-                if (modified)
-                {
-                    File.WriteAllBytes(stagedArc, arcBytes);
-                }
-            }
-            catch (IOException) { }
+                CatalogIssue.OtherEntries => $"The mod file {problem.File} does not have the same contents as the game's: the game may crash.",
+                CatalogIssue.Unreadable => $"The mod file {problem.File} is damaged or is not a WWE 2K16 file.",
+                _ => $"The game's file list ({problem.File}) could not be updated for the mods.",
+            };
+            if (!Warnings.Contains(text)) Warnings.Add(text);
         }
     }
 
-    private static List<PacSubfileEntry> ReadPacDirectoryTable(string pacPath)
+    // The .pac files the title update's own list has: the game reads that list for them, not the disc's.
+    private static Func<string, bool>? UpdateLists(string? updateFolder)
     {
-        var entries = new List<PacSubfileEntry>();
         try
         {
-            byte[] headerBuffer;
-            using (var fs = File.OpenRead(pacPath))
-            {
-                headerBuffer = new byte[Math.Min(fs.Length, 65536)];
-                int read = fs.Read(headerBuffer, 0, headerBuffer.Length);
-                if (read < 32) return entries;
-            }
-
-            // Normalize EPK8 -> EPAC if present (breaking hardlink)
-            if (headerBuffer[0] == 0x45 && headerBuffer[1] == 0x50 && headerBuffer[2] == 0x4B && headerBuffer[3] == 0x38)
-            {
-                NormalizePacMagic(pacPath);
-                using var fs = File.OpenRead(pacPath);
-                int read = fs.Read(headerBuffer, 0, headerBuffer.Length);
-                if (read < 32) return entries;
-            }
-
-            // Scan first 64KB for EMD or STG table signature
-            int tableOffset = -1;
-            for (int i = 0; i <= headerBuffer.Length - 16; i += 4)
-            {
-                if ((headerBuffer[i] == 'E' && headerBuffer[i + 1] == 'M' && headerBuffer[i + 2] == 'D' && headerBuffer[i + 3] == ' ') ||
-                    (headerBuffer[i] == 'S' && headerBuffer[i + 1] == 'T' && headerBuffer[i + 2] == 'G' && headerBuffer[i + 3] == ' '))
-                {
-                    tableOffset = i;
-                    break;
-                }
-            }
-
-            if (tableOffset < 0) return entries;
-
-            ushort baseSector = 8;
-            if (tableOffset + 6 <= headerBuffer.Length)
-            {
-                ushort readSector = BinaryPrimitives.ReadUInt16LittleEndian(headerBuffer.AsSpan(tableOffset + 4, 2));
-                if (readSector > 0) baseSector = readSector;
-            }
-
-            // EMD / STG record table: 4 bytes tag + 8 bytes metadata = 12 bytes header
-            // Followed by 16-byte records: 8 bytes Name, 4 bytes Offset, 4 bytes Size
-            int entryPos = tableOffset + 12;
-            while (entryPos + 16 <= headerBuffer.Length)
-            {
-                bool isValidName = true;
-                for (int k = 0; k < 8; k++)
-                {
-                    byte b = headerBuffer[entryPos + k];
-                    if (b == 0 && k > 0) break;
-                    if (!((b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '_' || b == ' '))
-                    {
-                        isValidName = false;
-                        break;
-                    }
-                }
-
-                if (!isValidName || headerBuffer[entryPos] == 0 || headerBuffer[entryPos] == 0xFF)
-                    break;
-
-                string name = System.Text.Encoding.ASCII.GetString(headerBuffer, entryPos, 8).TrimEnd('\0', ' ');
-                uint offset = BinaryPrimitives.ReadUInt32LittleEndian(headerBuffer.AsSpan(entryPos + 8, 4));
-                uint size = BinaryPrimitives.ReadUInt32LittleEndian(headerBuffer.AsSpan(entryPos + 12, 4));
-
-                if (!string.IsNullOrEmpty(name) && size > 0)
-                {
-                    entries.Add(new PacSubfileEntry(name, offset, size, baseSector));
-                }
-
-                entryPos += 16;
-            }
+            string def = Path.Combine(updateFolder ?? "", "plist360.def");
+            if (string.IsNullOrEmpty(updateFolder) || !File.Exists(def)) return null;
+            var listed = PacCatalog.ReadDef(File.ReadAllBytes(def)).Select(PacCatalog.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return listed.Contains;
         }
-        catch (IOException) { }
-        return entries;
+        catch (IOException) { return null; }
     }
 
     private static void NormalizePacMagic(string pacPath)
     {
         try
         {
+            var magic = new byte[4];
+            using (var fs = File.OpenRead(pacPath))
+                if (fs.Read(magic, 0, 4) != 4 || !magic.AsSpan().SequenceEqual("EPK8"u8)) return;
+
             // Break hard link so source file in mods/ is untouched
             byte[] bytes = File.ReadAllBytes(pacPath);
             if (bytes.Length >= 4 && bytes[0] == 'E' && bytes[1] == 'P' && bytes[2] == 'K' && bytes[3] == '8')
@@ -713,127 +576,6 @@ public sealed class ModStore
             }
         }
         catch (IOException) { }
-    }
-
-    private static bool ApplyArcEntryUpdate(byte[] arcBytes, int defIndex, List<PacSubfileEntry> subfiles)
-    {
-        if (arcBytes.Length >= 44)
-        {
-            uint magic = BinaryPrimitives.ReadUInt32BigEndian(arcBytes.AsSpan(0, 4));
-            if (magic == 0x48435241 || magic == 0x41524348) // "ARCH" or "HCRA" container (WWE 2K16/2K15)
-            {
-                return ApplyArchContainerUpdate(arcBytes, defIndex, subfiles);
-            }
-        }
-
-        return ApplyLegacyArcEntryUpdate(arcBytes, defIndex, subfiles);
-    }
-
-    private static bool ApplyArchContainerUpdate(byte[] arcBytes, int defIndex, List<PacSubfileEntry> subfiles)
-    {
-        if (arcBytes.Length < 44 || subfiles.Count == 0)
-            return false;
-
-        int t1Off = (int)BinaryPrimitives.ReadUInt32BigEndian(arcBytes.AsSpan(12, 4));
-        int t1Sz  = (int)BinaryPrimitives.ReadUInt32BigEndian(arcBytes.AsSpan(16, 4));
-        int t2Off = (int)BinaryPrimitives.ReadUInt32BigEndian(arcBytes.AsSpan(20, 4));
-        int t2Sz  = (int)BinaryPrimitives.ReadUInt32BigEndian(arcBytes.AsSpan(24, 4));
-        int t3Off = (int)BinaryPrimitives.ReadUInt32BigEndian(arcBytes.AsSpan(28, 4));
-        int t3Sz  = (int)BinaryPrimitives.ReadUInt32BigEndian(arcBytes.AsSpan(32, 4));
-
-        if (t1Off + t1Sz > arcBytes.Length || t2Off + t2Sz > arcBytes.Length || t3Off + t3Sz > arcBytes.Length)
-            return false;
-
-        uint targetT2Offset = (uint)(defIndex * 12);
-        if (targetT2Offset + 12 > (uint)t2Sz)
-            return false;
-
-        // Collect all subfile pointers from Table 1 matching targetT2Offset
-        var t3Offsets = new List<uint>();
-        int t1End = t1Off + t1Sz;
-        for (int pos = t1Off; pos + 20 <= t1End; pos += 20)
-        {
-            uint c1 = BinaryPrimitives.ReadUInt32BigEndian(arcBytes.AsSpan(pos + 8, 4));
-            if (c1 == targetT2Offset)
-            {
-                uint c2 = BinaryPrimitives.ReadUInt32BigEndian(arcBytes.AsSpan(pos + 12, 4));
-                t3Offsets.Add(c2);
-            }
-            else if (t3Offsets.Count > 0)
-            {
-                // Records for each file in Table 1 are strictly contiguous
-                break;
-            }
-        }
-
-        if (t3Offsets.Count == 0)
-            return false;
-
-        bool relative = subfiles[0].Offset == 0;
-        bool modified = false;
-        int count = Math.Min(subfiles.Count, t3Offsets.Count);
-        for (int k = 0; k < count; k++)
-        {
-            int t3EntryPos = t3Off + (int)t3Offsets[k];
-            if (t3EntryPos + 12 > arcBytes.Length)
-                break;
-
-            var sub = subfiles[k];
-            uint startSector = relative ? (uint)sub.BaseSector + sub.Offset : sub.Offset;
-            uint sizeIn256 = sub.Size;
-            uint flags = 0x00000c00;
-
-            BinaryPrimitives.WriteUInt32BigEndian(arcBytes.AsSpan(t3EntryPos, 4), startSector);
-            BinaryPrimitives.WriteUInt32BigEndian(arcBytes.AsSpan(t3EntryPos + 4, 4), sizeIn256);
-            BinaryPrimitives.WriteUInt32BigEndian(arcBytes.AsSpan(t3EntryPos + 8, 4), flags);
-            modified = true;
-        }
-
-        return modified;
-    }
-
-    private static bool ApplyLegacyArcEntryUpdate(byte[] arcBytes, int defIndex, List<PacSubfileEntry> subfiles)
-    {
-        byte hi = (byte)(defIndex >> 8);
-        byte lo = (byte)(defIndex & 0xFF);
-        int pos = -1;
-
-        for (int i = 0; i <= arcBytes.Length - 4; i++)
-        {
-            if (arcBytes[i] == 0xFF && arcBytes[i + 1] == 0xFF && arcBytes[i + 2] == hi && arcBytes[i + 3] == lo)
-            {
-                pos = i;
-                break;
-            }
-        }
-
-        if (pos < 0) return false;
-
-        // Subfile entries in the arc entry start at pos + 16 (after 4-byte marker, 4-byte tag, 8-byte metadata)
-        int recPos = pos + 16;
-        bool anyUpdated = false;
-
-        while (recPos + 16 <= arcBytes.Length)
-        {
-            if (arcBytes[recPos] == 0xFF && arcBytes[recPos + 1] == 0xFF)
-                break;
-
-            string arcSubName = System.Text.Encoding.ASCII.GetString(arcBytes, recPos, 8).TrimEnd('\0', ' ');
-            if (string.IsNullOrEmpty(arcSubName))
-                break;
-
-            var match = subfiles.FirstOrDefault(s => s.Name.Equals(arcSubName, StringComparison.OrdinalIgnoreCase));
-            if (match != null)
-            {
-                BinaryPrimitives.WriteUInt32BigEndian(arcBytes.AsSpan(recPos + 8, 4), match.Offset);
-                BinaryPrimitives.WriteUInt32BigEndian(arcBytes.AsSpan(recPos + 12, 4), match.Size);
-                anyUpdated = true;
-            }
-
-            recPos += 16;
-        }
-
-        return anyUpdated;
     }
 
     private static string GuessRelativePathForLooseFile(string fileName)

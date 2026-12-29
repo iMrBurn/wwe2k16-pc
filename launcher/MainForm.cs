@@ -543,6 +543,7 @@ public sealed class MainForm : Form
         {
             (gameFolderToLaunch, updateFolderToLaunch) = _mods.PrepareLaunch(_settings.GameFolder, mountUpdateRoot ? _tu.Folder : null);
         }
+        if (_mods.Warnings.Count > 0) Toast(_mods.Warnings[0], true);
         info.ArgumentList.Add(gameFolderToLaunch);
         info.ArgumentList.Add($"--user_data_root={_paths.UserData}");
         if (mountUpdateRoot) info.ArgumentList.Add($"--update_data_root={updateFolderToLaunch ?? _tu.Folder}");
