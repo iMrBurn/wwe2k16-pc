@@ -29,3 +29,23 @@ extern "C" REX_FUNC(sub_82BF74A0) {
   }
   __imp__sub_82BF74A0(ctx, base);
 }
+
+// sub_82B24030(owner r3) sets up the object whose pointer it reads at owner+16, and only checks that pointer against 0.
+// A player crashed in a session where it held 0x53: the memset guard above skipped the clear (destination 0x17B =
+// 0x53 + 296) and sub_82B91FB8 then read through the same pointer. Skip the whole setup for such a pointer.
+REX_EXTERN(__imp__sub_82B24030);
+
+extern "C" REX_FUNC(sub_82B24030) {
+  const uint32_t owner = ctx.r3.u32;
+  if (owner >= 0x10000 && REXCVAR_GET(wwe2k16_crash_guards)) {
+    const uint32_t object = REX_LOAD_U32(owner + 16);
+    if (object != 0 && object < 0x10000) {
+      static std::atomic<uint32_t> skipped{0};
+      if (skipped.fetch_add(1) < 16)
+        REXLOG_WARN("crash guard: setup skipped, object pointer {:08X}, owner {:08X}, caller lr {:08X}", object, owner,
+                    uint32_t(ctx.lr));
+      return;
+    }
+  }
+  __imp__sub_82B24030(ctx, base);
+}

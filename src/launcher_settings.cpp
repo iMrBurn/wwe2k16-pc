@@ -209,6 +209,7 @@ void ApplyLauncherSettings(rex::PathConfig& paths, bool started_by_launcher) {
   // Frame pacing switches (read from the environment by wwe2k16_app.h / frame_rate.cpp).
   SetEnvIfUnset("WWE2K16_VSYNC", flag("Vsync", true));
   SetEnvIfUnset("WWE2K16_KEEP_60", flag("Keep60", true));
+  SetEnvIfUnset("WWE2K16_30FPS_MATCH", flag("Match30", false));
   SetEnvIfUnset("WWE2K16_LOW_LATENCY", flag("LowLatency", true));
   SetEnvIfUnset("WWE2K16_SHADOWS", flag("Shadows", true));
   SetEnvIfUnset("WWE2K16_FPS_COUNTER", flag("FpsCounter", false));

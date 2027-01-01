@@ -24,6 +24,8 @@ const I18N_ROWS = [
     ['Resolution', 'Résolution', 'Auflösung', 'Risoluzione', 'Resolución'],
     ['Graphics', 'Graphismes', 'Grafik', 'Grafica', 'Gráficos'],
     ['Syncs to your monitor to reduce tearing.', "Se synchronise avec l'écran pour éviter les déchirures d'image.", 'Synchronisiert mit dem Monitor, um Bildrisse zu vermeiden.', 'Si sincronizza con il monitor per evitare il tearing.', 'Se sincroniza con el monitor para evitar el tearing.'],
+    ['30 FPS Matches', 'Matchs à 30 FPS', 'Kämpfe mit 30 FPS', 'Incontri a 30 FPS', 'Combates a 30 FPS'],
+    ['For slow processors. Menus stay at 60 FPS.', 'Pour les processeurs lents. Les menus restent à 60 FPS.', 'Für langsame Prozessoren. Menüs bleiben bei 60 FPS.', 'Per processori lenti. I menu restano a 60 FPS.', 'Para procesadores lentos. Los menús siguen a 60 FPS.'],
     ['60 FPS Cinematics', 'Cinématiques à 60 FPS', '60-FPS-Sequenzen', 'Filmati a 60 FPS', 'Cinemáticas a 60 FPS'],
     ['Renders entrances and victory motions at 60 FPS.', 'Entrées et célébrations de victoire à 60 FPS.', 'Einmärsche und Siegerposen mit 60 FPS.', 'Ingressi ed esultanze di vittoria a 60 FPS.', 'Entradas y celebraciones de victoria a 60 FPS.'],
     ['Shadows', 'Ombres', 'Schatten', 'Ombre', 'Sombras'],

@@ -558,6 +558,7 @@ public sealed class MainForm : Form
         info.ArgumentList.Add($"--xmp_music_dir={Path.Combine(_paths.UserData, "music")}");
         info.Environment["WWE2K16_VSYNC"] = _settings.Vsync ? "1" : "0";
         info.Environment["WWE2K16_KEEP_60"] = _settings.Keep60 ? "1" : "0";
+        info.Environment["WWE2K16_30FPS_MATCH"] = _settings.Match30 ? "1" : "0";
         info.Environment["WWE2K16_SHADOWS"] = _settings.Shadows ? "1" : "0";
         info.Environment["WWE2K16_FPS_COUNTER"] = _settings.FpsCounter ? "1" : "0";
         info.Environment["WWE2K16_WINDOW_MODE"] = _settings.WindowMode;

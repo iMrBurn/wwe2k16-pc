@@ -68,6 +68,7 @@ static class Program
             Console.WriteLine($"Cleaned: {!Directory.Exists(staged)}");
             return 0;
         }
+        _ = AppUpdater.RemoveOldFilesAsync();
         ApplicationConfiguration.Initialize();
         Application.Run(new MainForm());
         return 0;

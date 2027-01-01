@@ -17,6 +17,7 @@ const elements = {
     resolutionButtons: [...document.querySelectorAll('[data-resolution]')],
     vsync: document.getElementById('vsync'),
     keep60: document.getElementById('keep60'),
+    match30: document.getElementById('match30'),
     windowModeButtons: [...document.querySelectorAll('[data-window-mode]')],
     shadows: document.getElementById('shadows'),
     fpsCounter: document.getElementById('fps-counter'),
@@ -469,6 +470,7 @@ let settings = {
     resolution: '1080',
     vsync: true,
     keep60: true,
+    match30: false,
     windowMode: 'borderless',
     fullscreen: false,
     shadows: true,
@@ -510,6 +512,7 @@ function renderSettings() {
     }
     if (elements.vsync) elements.vsync.checked = settings.vsync;
     if (elements.keep60) elements.keep60.checked = settings.keep60 !== false;
+    if (elements.match30) elements.match30.checked = Boolean(settings.match30);
     if (elements.shadows) elements.shadows.checked = settings.shadows !== false;
     if (elements.fpsCounter) elements.fpsCounter.checked = Boolean(settings.fpsCounter);
 
@@ -744,7 +747,7 @@ document.getElementById('resolution-group').addEventListener('keydown', event =>
     next.focus();
 });
 
-[['vsync', elements.vsync], ['keep60', elements.keep60], ['shadows', elements.shadows], ['fpsCounter', elements.fpsCounter]].forEach(([key, input]) => {
+[['vsync', elements.vsync], ['keep60', elements.keep60], ['match30', elements.match30], ['shadows', elements.shadows], ['fpsCounter', elements.fpsCounter]].forEach(([key, input]) => {
     if (input) {
         input.addEventListener('change', () => {
             settings[key] = input.checked;

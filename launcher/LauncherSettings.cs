@@ -9,6 +9,8 @@ public sealed class LauncherSettings
     public string Resolution { get; set; } = "1080";
     public bool Vsync { get; set; } = true;
     public bool Keep60 { get; set; } = true;
+    // Matches, entrances and victory scenes at 30 FPS, menus at 60: for processors that cannot hold 60 in a match.
+    public bool Match30 { get; set; } = false;
     public string WindowMode { get; set; } = "borderless";
     public bool Fullscreen { get; set; } = false;
     public bool LowLatency { get; set; } = true;

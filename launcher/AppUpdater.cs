@@ -82,21 +82,80 @@ internal static class AppUpdater
         if (!File.Exists(Path.Combine(payload, "WWE 2K16 PC.exe")) || !File.Exists(Path.Combine(payload, "bin", "ui.dat")))
             throw new InvalidDataException("This release ZIP is missing launcher files.");
 
-        string script = Path.Combine(staging, "apply-update.ps1");
-        string installRoot = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
-        string scriptText = "param($PidToWait,$Source,$Target)\n" +
-            "try { Wait-Process -Id ([int]$PidToWait) -Timeout 120 -ErrorAction Stop } catch {}\n" +
-            "$ErrorActionPreference='Stop'\n" +
-            "Copy-Item -LiteralPath (Join-Path $Source 'WWE 2K16 PC.exe') -Destination (Join-Path $Target 'WWE 2K16 PC.exe') -Force\n" +
-            "$srcBin=Join-Path $Source 'bin'; $dstBin=Join-Path $Target 'bin'; New-Item -ItemType Directory -Force -Path $dstBin | Out-Null\n" +
-            "Get-ChildItem -LiteralPath $srcBin -File -Recurse | ForEach-Object { $rel=$_.FullName.Substring($srcBin.Length).TrimStart('\\'); $dst=Join-Path $dstBin $rel; New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null; Copy-Item -LiteralPath $_.FullName -Destination $dst -Force }\n" +
-            "Start-Process -FilePath (Join-Path $Target 'WWE 2K16 PC.exe') -WorkingDirectory $Target\n";
-        await File.WriteAllTextAsync(script, scriptText);
-        var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true };
-        start.ArgumentList.Add("-NoProfile"); start.ArgumentList.Add("-ExecutionPolicy"); start.ArgumentList.Add("Bypass");
-        start.ArgumentList.Add("-File"); start.ArgumentList.Add(script);
-        start.ArgumentList.Add(Environment.ProcessId.ToString()); start.ArgumentList.Add(payload); start.ArgumentList.Add(installRoot);
-        if (Process.Start(start) is null) throw new IOException("Could not start the update installer.");
+        Apply(payload, AppContext.BaseDirectory);
         owner.Close();
+    }
+
+    // The launcher replaces its own files itself: Windows lets a running .exe or .dll be renamed, so each old file is
+    // moved aside as "*.old", the new one is copied in its place and the new launcher is started. No script is written or
+    // run (an unsigned program that starts a hidden PowerShell to overwrite itself looks like malware to antivirus tools).
+    static void Apply(string payload, string installRoot)
+    {
+        // Built before any file moves: a single-file program must not have to load new code from its replaced .exe.
+        var restart = new Process
+        {
+            StartInfo = new ProcessStartInfo(Path.Combine(installRoot, "WWE 2K16 PC.exe"))
+            {
+                UseShellExecute = false,
+                WorkingDirectory = installRoot,
+            },
+        };
+        var replaced = new List<(string Dest, string? Old)>();
+        try
+        {
+            foreach (var source in Directory.GetFiles(payload, "*", SearchOption.AllDirectories))
+            {
+                string dest = Path.Combine(installRoot, Path.GetRelativePath(payload, source));
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                string? old = null;
+                if (File.Exists(dest))
+                {
+                    old = dest + OldSuffix;
+                    File.Move(dest, old, true);
+                }
+                replaced.Add((dest, old));
+                File.Copy(source, dest);
+            }
+        }
+        catch
+        {
+            // Put the previous version back: a half-updated folder would not start.
+            foreach (var (dest, old) in replaced)
+            {
+                try
+                {
+                    if (old != null) File.Move(old, dest, true);
+                    else File.Delete(dest);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            throw;
+        }
+        restart.Start();
+    }
+
+    const string OldSuffix = ".old";
+
+    // Removes what the last update moved aside. The previous launcher may still be closing, hence the retries.
+    public static async Task RemoveOldFilesAsync()
+    {
+        string root = AppContext.BaseDirectory;
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            bool left = false;
+            foreach (var folder in new[] { root, Path.Combine(root, "bin") })
+            {
+                if (!Directory.Exists(folder)) continue;
+                foreach (var file in Directory.GetFiles(folder, "*" + OldSuffix))
+                {
+                    try { File.Delete(file); }
+                    catch (IOException) { left = true; }
+                    catch (UnauthorizedAccessException) { left = true; }
+                }
+            }
+            if (!left) return;
+            await Task.Delay(1000);
+        }
     }
 }
