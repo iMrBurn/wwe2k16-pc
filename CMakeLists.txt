@@ -15,6 +15,7 @@ set(WWE2K16_SOURCES
     src/exit_menu.cpp
     src/shadows.cpp
     src/crash_guards.cpp
+    src/gpu_wait.cpp
     src/framerate_hook.cpp
     src/profile_sampler.cpp
     src/test_input.cpp

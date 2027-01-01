@@ -69,6 +69,7 @@ Online features of the original game are not available. This is an early release
 - **ReXGlue SDK** by Tom Clay (BSD 3-Clause)
 - The libraries listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); the SDK patches are under the SDK's licence ([patches/sdk/LICENSE](patches/sdk/LICENSE))
 - **Banshee** ([@itsbybanshee](https://x.com/itsbybanshee)): WWE 2K16 PC port and launcher
+- [nefariousjosiah](https://github.com/nefariousjosiah): the fix for the busy wait on the GPU (high CPU use and heat), from their WWE SmackDown vs. Raw ports (GPL-3.0), in `src/gpu_wait.cpp`
 - [MrBurn](https://github.com/iMrBurn) for help with texture rendering issues
 - [Bryan Caminos](https://github.com/BryanCaminos) for troubleshooting & testing
 
